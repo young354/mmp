@@ -35,3 +35,13 @@ pnpm run dev
 | `pnpm db:up` / `db:down` / `db:migrate` / `db:deploy` / `db:seed` | 数据库 |
 | `pnpm build` / `pnpm verify` | 编译 / 校验 |
 | `pnpm version:*` | 发版时同步版本号 |
+
+## 启动脚本回归测试
+
+在 `ground` 目录执行：
+
+```bash
+node --test scripts/dev-stack.test.mjs scripts/dev-dependencies.test.mjs scripts/dev-stack.windows.test.mjs
+```
+
+测试通过独立 Node 子进程运行 CLI 替身，不依赖 Unix shebang 或本机 PATH。依赖同步用例在测试子进程内模拟空闲端口，Windows 端口占用保护另有专项测试；不会安装依赖、启动真实 Docker 或停止已有开发服务。`scripts/dev-test-preload.mjs` 仅由测试的 `--import` 加载，不用于正常启动。

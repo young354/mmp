@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 const moduleUrl = new URL('./dev-stack.mjs', import.meta.url).href;
+const preload = new URL('./dev-test-preload.mjs', import.meta.url).href;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 // Each case uses an isolated Node process and real spawned CLI doubles.
@@ -18,7 +19,7 @@ function fixture(scenario = {}) {
     const cli = `#!${process.execPath}
 const fs=require('node:fs'),path=require('node:path');
 const file=process.env.DEV_BOOT_FIXTURE,s=JSON.parse(fs.readFileSync(file,'utf8'));
-const cmd=path.basename(process.argv[1]),args=process.argv.slice(2);s.calls.push([cmd,...args]);
+const cmd=path.basename(process.argv[1],'.cjs'),args=process.argv.slice(2);s.calls.push([cmd,...args]);
 let code=0,out='';
 if(cmd==='docker'&&args[0]==='info'){code=s.dockerMissing?127:(s.dockerReady?0:1);out=code?'fixture Docker unavailable':'29.fixture';}
 else if(cmd==='docker'&&args[0]==='context'){out=s.context;}
@@ -28,12 +29,12 @@ else if(cmd==='docker'&&args[0]==='compose'){code=s.dbExit||0;out='fixture compo
 else{code=99;out='unexpected fixture CLI';}
 fs.writeFileSync(file,JSON.stringify(s));console.log(out);process.exit(code);
 `;
-    for (const name of ['docker', 'colima', 'open']) fs.writeFileSync(path.join(dir, name), cli, {mode:0o700});
+    for (const name of ['docker', 'colima', 'open']) fs.writeFileSync(path.join(dir, `${name}.cjs`), cli);
     const source = `import fs from 'node:fs'; import {ensureDatabase} from ${JSON.stringify(moduleUrl)};
 const file=process.env.DEV_BOOT_FIXTURE;
 try { await ensureDatabase({endpoint:{host:'127.0.0.1',port:5433},probePort:async()=>JSON.parse(fs.readFileSync(file,'utf8')).dbReady===true,dockerTimeoutMs:${scenario.neverReady?400:2000},databaseTimeoutMs:150,pollMs:10,platform:'darwin',desktopInstalled:${scenario.desktopInstalled===true},env:{DOCKER_HOST:${JSON.stringify(scenario.hostOverride || '')}}}); }
 catch(error){console.error(error.message);process.exit(error.exitCode??1);}`;
-    const result=spawnSync(process.execPath,['--input-type=module','-e',source],{cwd:root,encoding:'utf8',timeout:10000,env:{...process.env,PATH:dir+path.delimiter+process.env.PATH,DEV_BOOT_FIXTURE:state}});
+    const result=spawnSync(process.execPath,['--import',preload,'--input-type=module','-e',source],{cwd:root,encoding:'utf8',timeout:10000,env:{...process.env,DEV_CLI_FIXTURES:dir,DEV_BOOT_FIXTURE:state}});
     assert.ifError(result.error);
     return {code:result.status,output:result.stdout+result.stderr,...JSON.parse(fs.readFileSync(state,'utf8'))};
   } finally { fs.rmSync(dir,{recursive:true,force:true}); } // only this fixture's freshly-created temp tree

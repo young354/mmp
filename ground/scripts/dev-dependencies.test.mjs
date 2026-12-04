@@ -8,16 +8,17 @@ import { fileURLToPath } from 'node:url';
 
 const script = fileURLToPath(new URL('./dev-stack.mjs', import.meta.url));
 const moduleUrl = new URL('./dev-stack.mjs', import.meta.url).href;
+const preload = new URL('./dev-test-preload.mjs', import.meta.url).href;
 const root = path.dirname(path.dirname(script));
 
-// Run the real boot code with only the external pnpm CLI replaced.
+// Run the real boot code with a child-process pnpm fixture and free-port probes.
 // Tests never install packages or stop the user's development services.
 function fixture({ code = 0, missing = false, timeout = false, cli = false, prepareOnly = true } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mmp-dev-deps-'));
   try {
     const state = path.join(dir, 'calls.json');
     fs.writeFileSync(state, '[]');
-    if (!missing) fs.writeFileSync(path.join(dir, 'pnpm'), `#!${process.execPath}
+    if (!missing) fs.writeFileSync(path.join(dir, 'pnpm.cjs'), `
 const fs = require('node:fs');
 const file = process.env.DEV_DEPS_FIXTURE;
 const calls = JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -29,9 +30,10 @@ ${timeout ? 'setTimeout(() => {}, 10000);' : `process.exit(${code});`}
     const source = `import { ensureDependencies } from ${JSON.stringify(moduleUrl)};
 try { await ensureDependencies({ timeoutMs: ${timeout ? 200 : 8000} }); }
 catch (error) { console.error(error.message); process.exit(error.exitCode ?? 1); }`;
-    const result = spawnSync(process.execPath, cli ? [script, ...(prepareOnly ? ['--prepare-only'] : [])] : ['--input-type=module', '-e', source], {
+    const args = cli ? [script, ...(prepareOnly ? ['--prepare-only'] : [])] : ['--input-type=module', '-e', source];
+    const result = spawnSync(process.execPath, ['--import', preload, ...args], {
       cwd: os.tmpdir(), encoding: 'utf8', timeout: 15000,
-      env: { ...process.env, PATH: dir, DEV_DEPS_FIXTURE: state },
+      env: { ...process.env, DEV_CLI_FIXTURES: dir, DEV_FIXTURE_PORTS_FREE: '1', DEV_DEPS_FIXTURE: state },
     });
     assert.ifError(result.error);
     return { code: result.status, output: result.stdout + result.stderr, calls: JSON.parse(fs.readFileSync(state, 'utf8')) };
