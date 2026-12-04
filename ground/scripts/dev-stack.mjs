@@ -60,6 +60,8 @@ export function execCapture(command, args, timeoutMs = 10_000) {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd: root,
+      // Windows needs a command shell to launch the pnpm.cmd shim.
+      shell: process.platform === 'win32' && command === 'pnpm',
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
@@ -242,8 +244,19 @@ function bootFailure(message, code = 1) {
   return error;
 }
 
-/** Let pnpm reconcile installed dependencies after pulls/branch switches, without rewriting the lockfile. */
+/** Windows cannot replace Prisma's DLL while an existing backend has it loaded. */
+export async function ensureWindowsDevStopped({ platform = process.platform, probePort = probe } = {}) {
+  if (platform !== 'win32') return;
+  for (const { port, label } of DEV_PORTS) {
+    if (await probePort('127.0.0.1', port)) {
+      throw bootFailure(`:${port} (${label}) 已有服务运行。请先在原启动终端按 Ctrl+C 停止开发服务，再运行 pnpm run dev；本次未同步依赖，避免覆盖被后端占用的 Prisma DLL。`);
+    }
+  }
+}
+
+/** Let pnpm reconcile dependencies without rewriting the lockfile or replacing a loaded DLL. */
 export async function ensureDependencies({ timeoutMs = 180_000 } = {}) {
+  await ensureWindowsDevStopped();
   console.log('[boot] 同步开发依赖（按锁文件、优先本地缓存，最长等待 180 秒）...');
   const result = await execCapture('pnpm', ['install', '--frozen-lockfile', '--prefer-offline'], timeoutMs);
   if (!result.ok) {
@@ -278,6 +291,12 @@ async function ensureDocker({ runCommand, dockerTimeoutMs, pollMs, platform, des
   }
   if (!command && (name === 'desktop-linux' || name === 'default') && platform === 'darwin' && desktopInstalled) {
     command = 'open'; args = ['-a', 'Docker'];
+  }
+  if (!command && name === 'desktop-linux' && platform === 'win32') {
+    const desktop = await runCommand('docker', ['desktop', 'version'], 5_000);
+    if (desktop.ok) {
+      command = 'docker'; args = ['desktop', 'start'];
+    }
   }
   if (!command) throw bootFailure(`Docker 未就绪，当前 context「${name}」无可自动启动的已安装本机 runtime；请手动启动对应 Docker。`);
   console.log(`[boot] Docker 未运行，正在启动 ${command === 'colima' ? 'Colima' : 'Docker Desktop'}...`);

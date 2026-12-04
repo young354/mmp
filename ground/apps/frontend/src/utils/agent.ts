@@ -35,13 +35,18 @@ export function redirectToAgentWeb(): boolean {
   return true;
 }
 
-/** 只允许回到配置的终端源，避免登录页的任意外部跳转。 */
+/** 只允许配置的终端源；本机开发也允许独立运行时的固定地址。 */
 export function trustedAgentReturn(next: string | null): string | null {
   if (!next || !agentWebUrl || (!next.startsWith('http://') && !next.startsWith('https://'))) return null;
   try {
     const target = new URL(next);
     const agent = new URL(agentWebUrl);
-    if (target.origin !== agent.origin || target.username || target.password) return null;
+    if (target.username || target.password) return null;
+    // 独立运行时在 3080 生成登录返回地址，不能回退到挂载在网关的 /agent/。
+    const localRuntime = import.meta.env.DEV
+      && ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname)
+      && target.origin === 'http://127.0.0.1:3080';
+    if (target.origin !== agent.origin && !localRuntime) return null;
     return target.href;
   } catch {
     return null;
